@@ -670,9 +670,9 @@
         const el = document.createElement('div'); el.className='devis-item';
         el.innerHTML = `<div><strong>${escapeHtml(d.numDevis)}</strong> — ${escapeHtml(d.nom||'—')} <div class='small muted'>${d.totalTTC.toFixed(0)} FCFA</div></div>
           <div class='actions'>
-            <button class='btn' data-action='edit' data-idx='${idx}'>✏️</button>
-            <button class='btn' data-action='pdf' data-idx='${idx}'>📄</button>
-            <button class='btn' data-action='delete' data-idx='${idx}'>🗑️</button>
+            <button type="button" class='btn' data-action='edit' data-idx='${idx}'>✏️</button>
+            <button type="button" class='btn' data-action='pdf' data-idx='${idx}'>📄</button>
+            <button type="button" class='btn' data-action='delete' data-idx='${idx}'>🗑️</button>
           </div>`;
         container.appendChild(el);
       });
@@ -693,6 +693,7 @@
       $('marque').value = d.marque || '';
       $('matricule').value = d.matricule || '';
       $('travailInfo').value = d.travail || '';
+      if(d.dateDevis) $('dateDevis').value = d.dateDevis;
       // SUPPRIMÉ: TVA
       tbody.innerHTML=''; (d.items||[]).forEach(it=>addRow(it)); recalc();
     }
@@ -706,11 +707,11 @@
       else list.unshift(data);
       saveDevisList(list);
       alert('Devis sauvegardé ✔️');
-      // Générer un nouveau numéro après sauvegarde  
+      // Générer un nouveau numéro après sauvegarde
       generateNewDevisNumber();
     });
 
-    // Initialiser la date avec la date du jour 
+    // Initialiser la date avec la date du jour
     const today = new Date();
     const formattedDate = today.toISOString().substr(0, 10);
     $('dateDevis').value = formattedDate;
