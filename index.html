@@ -519,95 +519,119 @@
       }
     });
 
+    // Charge une image sans jamais bloquer la suite du script si elle échoue
+    function loadImageSafe(url){
+      return new Promise((resolve)=>{
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = url;
+      });
+    }
+
     // PDF generation with jsPDF + autotable
     async function generatePDF(dataObj){
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({unit:'pt',format:'a4'});
-      const leftMargin = 40; const rightMargin = 40; const pageWidth = doc.internal.pageSize.getWidth();
+      try{
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({unit:'pt',format:'a4'});
+        const leftMargin = 40; const rightMargin = 40; const pageWidth = doc.internal.pageSize.getWidth();
 
-      // Header: logo at top-right (square)
-      const img = new Image(); img.crossOrigin = 'anonymous'; img.src = 'https://i.postimg.cc/85RsLkrb/LOGO.png';
-      await new Promise(res=>{ img.onload = res; img.onerror = res; });
-      const logoSize = 130; doc.addImage(img, 'JPEG', pageWidth - rightMargin - logoSize, 40, logoSize, logoSize);
+        // Header: logo en haut à droite (une erreur de chargement ne bloque plus le PDF)
+        const logoSize = 155; // agrandi (était 130)
+        const img = await loadImageSafe('https://i.postimg.cc/85RsLkrb/LOGO.png');
+        if(img && img.naturalWidth > 0){
+          try{
+            doc.addImage(img, 'PNG', pageWidth - rightMargin - logoSize, 40, logoSize, logoSize);
+          }catch(e){
+            console.warn('Logo non inséré dans le PDF :', e);
+          }
+        }
 
-      // Company info top-right under logo
-      doc.setFontSize(14); doc.setFont('helvetica','bold'); 
-      doc.text(' ', pageWidth - rightMargin - 10, 140, {align:'right'});
-      doc.setFontSize(10); doc.setFont('helvetica','normal');
-      doc.text('Tel: +221 70 878 19 89 / 77 470 47 42', pageWidth - rightMargin - 10, 154, {align:'right'});
-      doc.text('Email: etsiniasseetfreres@yahoo.com', pageWidth - rightMargin - 10, 168, {align:'right'});
-      doc.text(' ', pageWidth - rightMargin - 10, 182, {align:'right'});
-      
-      // Date en haut à gauche
-      if(dataObj.dateDevis) {
-        const date = new Date(dataObj.dateDevis);
-        const formattedDate = date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-        doc.setFontSize(11);
-        doc.setFont('helvetica','normal');
-        doc.text('Date: ' + formattedDate, leftMargin, 70);
+        // Company info sous le logo (resserré, juste sous le logo)
+        doc.setFontSize(10); doc.setFont('helvetica','normal');
+        doc.text('Tel: +221 70 878 19 89 / 77 470 47 42', pageWidth - rightMargin - 10, 205, {align:'right'});
+        doc.text('Email: etsiniasseetfreres@yahoo.com', pageWidth - rightMargin - 10, 218, {align:'right'});
+        
+        // Date en haut à gauche
+        if(dataObj.dateDevis) {
+          const date = new Date(dataObj.dateDevis);
+          const formattedDate = date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+          doc.setFontSize(11);
+          doc.setFont('helvetica','normal');
+          doc.text('Date: ' + formattedDate, leftMargin, 70);
+        }
+        
+        // Client info top-left
+        doc.setFontSize(16); doc.setFont('helvetica','bold'); 
+        doc.text('Devis: '+(dataObj.numDevis||''), leftMargin, 90);
+        doc.setFontSize(14); doc.setFont('helvetica','normal');
+        if(dataObj.nom) doc.text('Nom: ' + dataObj.nom, leftMargin, 110);
+        if(dataObj.tel) doc.text('Téléphone: ' + dataObj.tel, leftMargin, 125);
+        if(dataObj.marque) doc.text('Marque: ' + dataObj.marque, leftMargin, 140);
+        if(dataObj.matricule) doc.text('Matricule: ' + dataObj.matricule, leftMargin, 155);
+
+        // Work description — variable déclarée AVANT le if pour rester utilisable après
+        // (c'était le bug qui bloquait toute la génération dès qu'un texte était saisi ici)
+        let workLines = [];
+        if(dataObj.travail) {
+          doc.setDrawColor(220); doc.setLineWidth(0.5);
+          doc.text('Description des travaux:', leftMargin, 180);
+          doc.setFontSize(11);
+          workLines = doc.splitTextToSize(dataObj.travail, pageWidth - leftMargin - rightMargin);
+          doc.text(workLines, leftMargin, 195);
+        }
+
+        // Items table — on part après le bas du bloc contact (droite) ET après la
+        // description des travaux (gauche), pour que le tableau ne recouvre plus rien.
+        const rightColBottom = 218;
+        const leftColBottom = dataObj.travail ? 195 + workLines.length*12 : 155;
+        const startY = Math.max(rightColBottom, leftColBottom) + 20;
+        const columns = [
+          {header:'Désignation',dataKey:'des'},
+          {header:'Quantité',dataKey:'qty'},
+          {header:'Prix unitaire',dataKey:'pu'},
+          {header:'Montant',dataKey:'mont'}
+        ];
+        
+        if(dataObj.items && dataObj.items.length > 0) {
+          doc.autoTable({
+            startY, 
+            head:[columns.map(c=>c.header)], 
+            body: dataObj.items.map(it=>[it.des, it.qty, Number(it.pu).toFixed(0) + ' FCFA', Number(it.qty*it.pu||0).toFixed(0) + ' FCFA']),
+            styles:{fontSize:13}, 
+            theme:'striped', 
+            headStyles:{fillColor:[15,74,200]}, 
+            margin:{left:leftMargin,right:rightMargin}
+          });
+        }
+
+        // Totals under table - SUPPRIMÉ: TVA
+        const finalY = dataObj.items && dataObj.items.length > 0 ? doc.lastAutoTable.finalY + 40 : startY + 40;
+        doc.setFontSize(15);
+        doc.setFont('helvetica','bold'); 
+        doc.text('Total : ' + dataObj.totalTTC.toFixed(0) + ' FCFA', pageWidth - rightMargin - 10, finalY + 20, {align:'right'});
+
+        // Montant en lettre
+        const enLettre = numberToWordsFr(Math.round(dataObj.totalTTC));
+        doc.setFont('helvetica','normal'); doc.setFontSize(10);
+        doc.text('Arrêté le présent devis à la somme de ' + enLettre + ' FRANCS CFA.', leftMargin, finalY + 50);
+
+        // Infos entreprise en bas centré
+        const footerText = "Tel: +221 70 878 19 89/77 470 47 42/Email: etsiniasseetfreres@yahoo.com/CPTE: CORISBANK SN213 01018 005058724101 42/NINEA: 004119964/RCCM: SN THS 2009.A.2320";
+        doc.setFontSize(7);
+        doc.setFont('helvetica', 'italic');
+        doc.text(footerText, pageWidth / 2, doc.internal.pageSize.getHeight() - 30, { align: 'center' });
+
+        // Save / open
+        doc.save((dataObj.numDevis||'devis') + '.pdf');
+        
+        // Générer un nouveau numéro après création du PDF
+        generateNewDevisNumber();
+      }catch(err){
+        console.error('Erreur génération PDF :', err);
+        alert("Le PDF n'a pas pu être généré. Détail technique dans la console (F12).");
       }
-      
-      // Client info top-left
-      doc.setFontSize(16); doc.setFont('helvetica','bold'); 
-      doc.text('Devis: '+(dataObj.numDevis||''), leftMargin, 90);
-      doc.setFontSize(14); doc.setFont('helvetica','normal');
-      if(dataObj.nom) doc.text('Nom: ' + dataObj.nom, leftMargin, 110);
-      if(dataObj.tel) doc.text('Téléphone: ' + dataObj.tel, leftMargin, 125);
-      if(dataObj.marque) doc.text('Marque: ' + dataObj.marque, leftMargin, 140);
-      if(dataObj.matricule) doc.text('Matricule: ' + dataObj.matricule, leftMargin, 155);
-
-      // Work description
-      if(dataObj.travail) {
-        doc.setDrawColor(220); doc.setLineWidth(0.5);
-        doc.text('Description des travaux:', leftMargin, 180);
-        doc.setFontSize(11);
-        const split = doc.splitTextToSize(dataObj.travail, pageWidth - leftMargin - rightMargin);
-        doc.text(split, leftMargin, 195);
-      }
-
-      // Items table
-      const startY = dataObj.travail ? 205 + split.length*12 : 180;
-      const columns = [
-        {header:'Désignation',dataKey:'des'},
-        {header:'Quantité',dataKey:'qty'},
-        {header:'Prix unitaire',dataKey:'pu'},
-        {header:'Montant',dataKey:'mont'}
-      ];
-      
-      if(dataObj.items && dataObj.items.length > 0) {
-        doc.autoTable({
-          startY, 
-          head:[columns.map(c=>c.header)], 
-          body: dataObj.items.map(it=>[it.des, it.qty, Number(it.pu).toFixed(0) + ' FCFA', Number(it.qty*it.pu||0).toFixed(0) + ' FCFA']),
-          styles:{fontSize:13}, 
-          theme:'striped', 
-          headStyles:{fillColor:[15,74,200]}, 
-          margin:{left:leftMargin,right:rightMargin}
-        });
-      }
-
-      // Totals under table - SUPPRIMÉ: TVA
-      const finalY = dataObj.items && dataObj.items.length > 0 ? doc.lastAutoTable.finalY + 40 : startY + 40;
-      doc.setFontSize(15);
-      doc.setFont('helvetica','bold'); 
-      doc.text('Total : ' + dataObj.totalTTC.toFixed(0) + ' FCFA', pageWidth - rightMargin - 10, finalY + 20, {align:'right'});
-
-      // Montant en lettre
-      const enLettre = numberToWordsFr(Math.round(dataObj.totalTTC));
-      doc.setFont('helvetica','normal'); doc.setFontSize(10);
-      doc.text('Arrêté le présent devis à la somme de ' + enLettre + ' FRANCS CFA.', leftMargin, finalY + 50);
-
-      // Infos entreprise en bas centré
-      const footerText = "Tel: +221 70 878 19 89/77 470 47 42/Email: etsiniasseetfreres@yahoo.com/CPTE: CORISBANK SN213 01018 005058724101 42/NINEA: 004119964/RCCM: SN THS 2009.A.2320";
-      doc.setFontSize(7);
-      doc.setFont('helvetica', 'italic');
-      doc.text(footerText, pageWidth / 2, doc.internal.pageSize.getHeight() - 30, { align: 'center' });
-
-      // Save / open
-      doc.save((dataObj.numDevis||'devis') + '.pdf');
-      
-      // Générer un nouveau numéro après création du PDF
-      generateNewDevisNumber();
     }
 
     // Build data and call generate
@@ -682,11 +706,11 @@
       else list.unshift(data);
       saveDevisList(list);
       alert('Devis sauvegardé ✔️');
-      // Générer un nouveau numéro après sauvegarde
+      // Générer un nouveau numéro après sauvegarde  
       generateNewDevisNumber();
     });
 
-    // Initialiser la date avec la date du jour
+    // Initialiser la date avec la date du jour 
     const today = new Date();
     const formattedDate = today.toISOString().substr(0, 10);
     $('dateDevis').value = formattedDate;
